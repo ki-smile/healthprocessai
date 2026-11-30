@@ -1,0 +1,12 @@
+# Isolated CPU-only Python 3.12 pins for Sprint 1 Local Airlock
+# (Does not modify upstream requirements.txt / setup.py / environment_stable.yml)
+numpy==1.26.4
+pandas==2.2.3
+scipy==1.14.1
+pm4py==2.7.23.15
+fastapi==0.115.6
+uvicorn[standard]==0.32.1
+pydantic==2.10.3
+aiomqtt==2.5.1
+httpx==0.28.1
+pytest==8.3.4
