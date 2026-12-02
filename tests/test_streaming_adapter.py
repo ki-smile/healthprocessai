@@ -7,7 +7,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from streaming.api import create_app
-
+from collections.abc import Iterator
 
 PHI_FORBIDDEN_KEYS = {
     "patient_name",
@@ -21,7 +21,7 @@ PHI_FORBIDDEN_KEYS = {
 
 
 @pytest.fixture
-def client() -> TestClient:
+def client() -> Iterator[TestClient]:
     app = create_app(mqtt_enabled=False)
     with TestClient(app) as test_client:
         yield test_client
@@ -133,3 +133,64 @@ def test_egress_window_contains_zero_raw_events_or_phi_keys(client: TestClient) 
     assert "P0001" not in serialized
     for key in PHI_FORBIDDEN_KEYS:
         assert key not in body
+
+
+def test_window_latest_runs_step2_process_miner_end_to_end(client: TestClient) -> None:
+    """Ingested pseudonymized traces yield real PM4Py DFG, durations, matrix, and Step 3 metrics."""
+    events = [
+        {"case": "P0001", "activity": "Admission", "timestamp": "2024-01-01 00:00:00"},
+        {"case": "P0001", "activity": "Infection", "timestamp": "2024-01-01 04:00:00"},
+        {"case": "P0001", "activity": "Sepsis", "timestamp": "2024-01-01 10:00:00"},
+        {"case": "P0002", "activity": "Admission", "timestamp": "2024-01-01 01:00:00"},
+        {"case": "P0002", "activity": "Infection", "timestamp": "2024-01-01 05:00:00"},
+    ]
+    for ev in events:
+        assert client.post("/events", json=ev).status_code == 202
+
+    resp = client.get("/window/latest")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["status"] == "ok"
+    assert body["dfg_frequency"]["Admission -> Infection"] == 2
+    assert body["dfg_frequency"]["Infection -> Sepsis"] == 1
+    assert body["dfg_performance_hours"]["Admission -> Infection"] == 4.0
+    assert body["process_matrix"]["Admission"]["Infection"] == 2
+    assert body["metrics"]["num_cases"] == 2
+    assert body["metrics"]["total_events"] == 5
+    assert body["metrics"]["avg_case_duration_hours"] == 7.0
+    serialized = json.dumps(body)
+    assert "P0001" not in serialized
+    assert "P0002" not in serialized
+
+def test_k_threshold_suppresses_rare_edges_in_dfg_and_matrix(client: TestClient) -> None:
+    """Configurable min_edge_count filters rare count=1 transitions across DFG and matrix."""
+    events = [
+        {"case": "P0001", "activity": "High Temperature", "timestamp": "2070-12-21 04:00:00"},
+        {"case": "P0001", "activity": "Normal Temperature", "timestamp": "2070-12-21 06:00:00"},
+        {"case": "P0001", "activity": "Sepsis", "timestamp": "2070-12-21 09:00:00"},
+        {"case": "P0002", "activity": "High Temperature", "timestamp": "2070-12-21 05:00:00"},
+        {"case": "P0002", "activity": "Normal Temperature", "timestamp": "2070-12-21 07:00:00"},
+    ]
+    for ev in events:
+        assert client.post("/events", json=ev).status_code == 202
+
+    resp = client.get("/window/latest", params={"min_edge_count": 2})
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["min_edge_count"] == 2
+    assert body["suppressed_edges"] == 1
+    assert body["dfg_frequency"] == {"High Temperature -> Normal Temperature": 2}
+    assert "Normal Temperature -> Sepsis" not in body["dfg_performance_hours"]
+    assert body["process_matrix"]["Normal Temperature"]["Sepsis"] == 0
+    assert body["process_matrix"]["High Temperature"]["Normal Temperature"] == 2
+
+
+def test_empty_window_returns_clean_empty_snapshot(client: TestClient) -> None:
+    resp = client.get("/window/latest")
+    assert resp.status_code == 200
+    body = resp.json()
+    assert body["status"] == "empty"
+    assert body["dfg_frequency"] == {}
+    assert body["metrics"]["num_cases"] == 0

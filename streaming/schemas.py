@@ -77,12 +77,15 @@ class WindowMetrics(BaseModel):
 
 
 class WindowSnapshotResponse(BaseModel):
-    #Strictly aggregated, de-identified JSON egress (zero raw patient rows)
+    """Strictly aggregated, de-identified JSON egress (zero raw patient rows)."""
 
     model_config = ConfigDict(extra="forbid")
 
     status: str
     window_mode: str
+    time_basis: str = "event_time"
+    min_edge_count: int = 1
+    suppressed_edges: int = 0
     window_start: Optional[str] = None
     window_end: Optional[str] = None
     dfg_frequency: Dict[str, int] = Field(default_factory=dict)
