@@ -13,7 +13,7 @@ RUN pip install --no-cache-dir --upgrade pip && \
 # Copy core pipeline (read-only seam) and streaming adapter
 COPY core /app/core
 COPY streaming /app/streaming
-COPY tests/test_streaming_adapter.py /app/tests/test_streaming_adapter.py
+COPY tests /app/tests
 COPY conftest.py pytest.ini /app/
 
 EXPOSE 8000
