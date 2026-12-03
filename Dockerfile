@@ -15,7 +15,7 @@ COPY core /app/core
 COPY streaming /app/streaming
 COPY tests /app/tests
 COPY conftest.py pytest.ini /app/
-
+COPY sepsis_event_log.csv /app/sepsis_event_log.csv
 EXPOSE 8000
 
 CMD ["uvicorn", "streaming.api:app", "--host", "0.0.0.0", "--port", "8000"]

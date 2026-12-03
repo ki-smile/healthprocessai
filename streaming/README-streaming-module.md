@@ -1,16 +1,24 @@
-# HealthProcessAI — Local Airlock Streaming Adapter (Sprint 1)
+# HealthProcessAI — Local Airlock Streaming Module (Sprint 1)
 
-CPU-only Dockerized ingestion & privacy airlock wrapping `core/step2_process_mining.py` with **zero edits** to `core/step1`–`step5`.
+Containerized, CPU-only streaming adapter and privacy airlock for `ki-smile/healthprocessai`. It ingests live pseudonymized clinical events over **HTTP** or **MQTT**, buffers them in memory using tumbling or sliding windows, and invokes `core/step2_process_mining.py` (`ProcessMiner`) with **zero modifications to `core/`**.
 
-## Architecture
+## Architecture & Privacy Boundary
+
 ```text
-HTTP POST /events | MQTT (healthprocessai/events)
-        │
+[Hospital Telemetry / replayer.py]
+        │  HTTP POST /events  OR  MQTT (healthprocessai/events)
         ▼
-[Pydantic v2 Gate: extra="forbid"] -> drops PHI / malformed payloads
-        │
+┌──────────────────────────────────────────────────────────┐
+│  LOCAL AIRLOCK (RAM-only, strict Pydantic extra="forbid")│
+│  Allowed ingress keys: {case, activity, timestamp}       │
+│  Any extra/PHI key -> HTTP 422 (no value echo) / drop    │
+│                                                          │
+│  WindowBuffer (sliding / tumbling, clock-aligned)        │
+│        │  sorted pandas.DataFrame                        │
+│        ▼                                                 │
+│  Step2PipelineAdapter -> core.step2_process_mining       │
+│  + configurable min_edge_count (k-threshold) suppression │
+└──────────────────────────────────────────────────────────┘
+        │  GET /window/latest (aggregated JSON only)
         ▼
-[Local RAM Buffer -> Windowed ProcessMiner (step2)]
-        │
-        ▼
-GET /window/latest (Aggregated DFG, metrics, process matrix ONLY)
+[Downstream Dashboards / Local or External LLMs]

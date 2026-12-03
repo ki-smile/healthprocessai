@@ -8,7 +8,7 @@ from fastapi.testclient import TestClient
 
 from streaming.api import create_app
 from collections.abc import Iterator
-
+from streaming.replayer import PHI_PROBE_PAYLOAD, load_projected_events
 PHI_FORBIDDEN_KEYS = {
     "patient_name",
     "personnummer",
@@ -194,3 +194,34 @@ def test_empty_window_returns_clean_empty_snapshot(client: TestClient) -> None:
     assert body["status"] == "empty"
     assert body["dfg_frequency"] == {}
     assert body["metrics"]["num_cases"] == 0
+def test_replayer_projects_public_sepsis_csv_strictly_and_populates_window(
+    client: TestClient,
+) -> None:
+    """BDD Scenario 1: Replaying public sepsis_event_log.csv populates aggregated DFG & matrix."""
+    events = load_projected_events(
+        "sepsis_event_log.csv", limit=150, chronological=True
+    )
+    assert len(events) == 150
+
+    for ev in events:
+        assert set(ev.keys()) == {"case", "activity", "timestamp"}
+        assert client.post("/events", json=ev).status_code == 202
+
+    # Inject a synthetic PHI probe mid-stream to verify live airlock rejection
+    assert client.post("/events", json=PHI_PROBE_PAYLOAD).status_code == 422
+
+    resp = client.get("/window/latest")
+    assert resp.status_code == 200
+    body = resp.json()
+
+    assert body["status"] == "ok"
+    assert len(body["dfg_frequency"]) > 0
+    assert len(body["process_matrix"]) > 0
+    assert body["metrics"]["num_cases"] > 0
+    assert body["metrics"]["total_events"] > 0
+
+    serialized = json.dumps(body)
+    assert "P_PHI_PROBE" not in serialized
+    assert "19850101-1234" not in serialized
+    for ev in events[:10]:
+        assert ev["case"] not in serialized
